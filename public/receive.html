@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Receiver – Phone</title>
+  <style>
+    body {
+      font-family: monospace;
+      background: #111;
+      color: #ccc;
+      padding: 30px 20px;
+      text-align: center;
+    }
+    h2 { color: #fff; margin-bottom: 6px; }
+    p { color: #888; font-size: 13px; }
+    button {
+      margin-top: 24px;
+      padding: 14px 32px;
+      font-size: 17px;
+      font-family: monospace;
+      background: #1a1a1a;
+      color: #fff;
+      border: 1px solid #444;
+      cursor: pointer;
+      border-radius: 6px;
+      width: 100%;
+      max-width: 280px;
+    }
+    #status { margin-top: 24px; font-size: 14px; line-height: 1.7; color: #0f0; }
+  </style>
+</head>
+<body>
+  <h2>Receiver</h2>
+  <p>Open this on your phone.<br>Plug in your earphones first.</p>
+
+  <br>
+  <button id="btn">Connect &amp; Listen</button>
+
+  <div id="status">Tap to connect</div>
+  <div id="audioStatus" style="margin-top:12px; font-size:11px; color:#aaa; min-height:20px;"></div>
+
+  <!-- hidden audio element, plays the incoming stream -->
+  <audio id="audio" autoplay="autoplay" playsinline="playsinline" controls></audio>
+
+  <script>
+    const btn = document.getElementById('btn');
+    const status = document.getElementById('status');
+    const audio = document.getElementById('audio');
+
+    const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+    let ws, pc;
+
+    btn.onclick = () => {
+      btn.disabled = true;
+      connect();
+    };
+
+    function connect() {
+      ws = new WebSocket(`ws://${location.host}`);
+
+      ws.onopen = () => {
+        const deviceInfo = {
+          type: 'join',
+          role: 'receiver',
+          device: {
+            userAgent: navigator.userAgent,
+            screen: `${screen.width}x${screen.height}`,
+            platform: navigator.platform,
+            timestamp: new Date().toLocaleTimeString()
+          }
+        };
+        ws.send(JSON.stringify(deviceInfo));
+        status.textContent = 'Connected. Waiting for broadcaster…';
+      };
+
+      ws.onmessage = async (e) => {
+        try {
+          const msg = JSON.parse(e.data);
+          console.log('[receiver] WS received:', msg.type);
+
+          if (msg.type === 'offer') {
+            status.textContent = 'Got stream offer, connecting…';
+            await handleOffer(msg.sdp);
+          } else if (msg.type === 'ice' && msg.candidate) {
+            console.log('[receiver] Adding ICE candidate');
+            await pc.addIceCandidate(msg.candidate).catch(err => {
+              console.warn('[receiver] ICE error:', err);
+            });
+          }
+        } catch (error) {
+          console.error('[receiver] WS message error:', error);
+        }
+      };
+
+      ws.onclose = () => {
+        status.textContent = 'Disconnected from server.';
+        btn.disabled = false;
+      };
+
+      ws.onerror = (err) => {
+        console.error('WebSocket error:', err);
+        status.textContent = '✗ Could not reach server. Check you\'re on the same WiFi.';
+        btn.disabled = false;
+      };
+    }
+
+    async function handleOffer(sdp) {
+      try {
+        console.log('[handleOffer] Starting...');
+        pc = new RTCPeerConnection({
+          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }],
+          iceCandidatePoolSize: 10
+        });
+        console.log('[handleOffer] PeerConnection created with ICE pooling');
+
+        pc.ontrack = (e) => {
+          console.log('[handleOffer] ✓ Audio track received!', e.track, 'streams:', e.streams.length);
+          const remoteStream = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
+          audio.srcObject = remoteStream;
+          audio.muted = false;
+          audio.volume = 1;
+          status.textContent = '✓ Receiving audio!';
+          document.getElementById('audioStatus').textContent = '🔊 Audio stream attached';
+
+          // Ensure autoplay starts after user gesture
+          audio.play().then(() => {
+            console.log('[handleOffer] ✓✓✓ AUDIO PLAYING NOW ✓✓✓');
+            document.getElementById('audioStatus').textContent = '▶ Audio is PLAYING';
+          }).catch(err => {
+            console.warn('[handleOffer] Autoplay blocked:', err);
+            document.getElementById('audioStatus').textContent = '⚠ Tap play button below';
+          });
+        };
+
+        pc.onicecandidate = (e) => {
+          if (e.candidate) {
+            console.log('[receiver] Sending ICE candidate');
+            ws.send(JSON.stringify({ type: 'ice', candidate: e.candidate }));
+          }
+        };
+
+        pc.onconnectionstatechange = () => {
+          console.log('[receiver] Connection state:', pc.connectionState);
+          if (pc.connectionState === 'connected') {
+            console.log('[receiver] ✓✓✓ WebRTC CONNECTED ✓✓✓');
+          }
+          if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+            status.textContent = '✗ Broadcaster disconnected.';
+          }
+        };
+        
+        pc.oniceconnectionstatechange = () => {
+          console.log('[receiver] ICE connection state:', pc.iceConnectionState);
+          if (pc.iceConnectionState === 'connected') {
+            console.log('[receiver] ✓✓✓ ICE CONNECTED ✓✓✓');
+          }
+        };
+
+        console.log('[handleOffer] Setting remote description...');
+        await pc.setRemoteDescription(sdp);
+        console.log('[handleOffer] Remote description set, creating answer...');
+        const answer = await pc.createAnswer();
+        console.log('[handleOffer] Answer created, setting local description...');
+        await pc.setLocalDescription(answer);
+        console.log('[handleOffer] Local description set, sending answer...');
+        ws.send(JSON.stringify({ type: 'answer', sdp: pc.localDescription }));
+        console.log('[handleOffer] Answer sent successfully');
+      } catch (error) {
+        console.error('[handleOffer] ERROR:', error);
+        status.textContent = '✗ Error: ' + error.message;
+      }
+    }
+  </script>
+</body>
+</html>

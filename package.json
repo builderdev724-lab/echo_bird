@@ -1,0 +1,13 @@
+{
+  "name": "audio-relay",
+  "version": "1.0.0",
+  "description": "Stream PC browser audio to phone over local WiFi",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "ws": "^8.16.0"
+  }
+}

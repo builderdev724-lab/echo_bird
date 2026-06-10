@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Broadcaster – PC</title>
+  <style>
+    body { font-family: monospace; background: #111; color: #ccc; padding: 30px; max-width: 500px; }
+    h2 { color: #fff; margin-bottom: 6px; }
+    p { color: #888; font-size: 13px; margin-top: 0; }
+    button {
+      margin-top: 16px;
+      padding: 10px 22px;
+      font-size: 15px;
+      font-family: monospace;
+      background: #222;
+      color: #fff;
+      border: 1px solid #444;
+      cursor: pointer;
+      border-radius: 4px;
+    }
+    button:hover { background: #333; }
+    button:disabled { opacity: 0.4; cursor: default; }
+    #status { margin-top: 20px; font-size: 14px; line-height: 1.6; color: #0f0; }
+    .warn { color: #fa0; }
+  </style>
+</head>
+<body>
+  <h2>Broadcaster</h2>
+  <p>Run this on your PC. Open the Receiver page on your phone first.</p>
+
+  <button id="btn">Share Tab Audio</button>
+
+  <div id="status">Waiting...</div>
+  <div id="deviceInfo" style="margin-top:16px; font-size:12px; color:#666; display:none; padding:12px; background:#1a1a1a; border-radius:4px; border-left:2px solid #0f0;">
+    <span style="color:#0f0;">📱 Connected Phone:</span><br>
+    <div id="deviceDetails" style="margin-top:8px; font-size:11px;"></div>
+  </div>
+  <audio id="previewAudio" controls style="display:none; width:100%; margin-top:18px;"></audio>
+  <div id="hint" class="warn" style="display:none; margin-top:12px; font-size:13px;">
+    <strong>⚠ IMPORTANT - Follow these steps:</strong><br>
+    1. In the dialog, select your <strong>current browser tab</strong><br>
+    2. Make sure "<strong>Share audio</strong>" checkbox is <strong>CHECKED</strong> ✓<br>
+    3. The music/audio must be <strong>playing NOW</strong> in this tab<br>
+    4. If this still does not work, try using <strong>Chrome</strong> on the PC instead of Brave
+  </div>
+
+  <script>
+    const btn = document.getElementById('btn');
+    const status = document.getElementById('status');
+    const hint = document.getElementById('hint');
+
+    const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+    let ws, pc, stream;
+
+    btn.onclick = async () => {
+      btn.disabled = true;
+      hint.style.display = 'block';
+      status.textContent = 'Requesting tab capture…';
+
+      try {
+        stream = await navigator.mediaDevices.getDisplayMedia({ 
+          video: { cursor: 'never' },
+          audio: true 
+        });
+        hint.style.display = 'none';
+
+        const audioTracks = stream.getAudioTracks();
+        if (audioTracks.length === 0) {
+          status.textContent = '✗ No audio track. Try again and CHECK "Share audio" checkbox!';
+          btn.disabled = false;
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
+
+        console.log('✓ Audio captured. Tracks:', audioTracks.length);
+        audioTracks.forEach((t, i) => console.log(`  Track ${i}:`, t.label, t.enabled));
+        
+        const previewAudio = document.getElementById('previewAudio');
+        previewAudio.srcObject = stream;
+        previewAudio.style.display = 'block';
+        previewAudio.muted = false;
+        previewAudio.volume = 1;
+        status.textContent = 'Audio captured! You should hear it locally in the preview player.';
+        
+        connectWS();
+      } catch (e) {
+        status.textContent = '✗ ' + e.message;
+        btn.disabled = false;
+        hint.style.display = 'none';
+      }
+    };
+
+    function connectWS() {
+      ws = new WebSocket(`ws://${location.host}`);
+
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: 'join', role: 'broadcaster' }));
+        status.textContent = 'Waiting for phone to connect…';
+      };
+
+      ws.onmessage = async (e) => {
+        try {
+          const msg = JSON.parse(e.data);
+          console.log('[broadcaster] WS received:', msg.type, msg);
+
+          if (msg.type === 'start') {
+            if (msg.device) {
+              document.getElementById('deviceInfo').style.display = 'block';
+              const details = document.getElementById('deviceDetails');
+              const device = msg.device;
+              details.innerHTML = `
+                <strong>${device.platform}</strong><br>
+                📏 ${device.screen}<br>
+                🕐 ${device.timestamp}
+              `;
+            }
+            status.textContent = 'Phone connected! Starting stream…';
+            await startStreaming();
+          } else if (msg.type === 'answer') {
+            console.log('[broadcaster] Setting remote description with answer...');
+            await pc.setRemoteDescription(msg.sdp);
+            console.log('[broadcaster] Remote description set');
+          } else if (msg.type === 'ice' && msg.candidate) {
+            console.log('[broadcaster] Adding ICE candidate');
+            await pc.addIceCandidate(msg.candidate).catch((err) => {
+              console.warn('[broadcaster] ICE error:', err);
+            });
+          }
+        } catch (error) {
+          console.error('[broadcaster] WS message error:', error);
+        }
+      };
+
+      ws.onclose = () => { status.textContent = 'Server disconnected.'; };
+    }
+
+    async function startStreaming() {
+      try {
+        console.log('[startStreaming] Initializing...');
+        pc = new RTCPeerConnection({
+          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }],
+          iceCandidatePoolSize: 10
+        });
+        console.log('[startStreaming] PeerConnection created with ICE pooling');
+
+        // Only send audio
+        const audioTracks = stream.getAudioTracks();
+        console.log('[startStreaming] Audio tracks found:', audioTracks.length);
+        
+        if (audioTracks.length === 0) {
+          status.textContent = '✗ Audio track lost. Try again.';
+          return;
+        }
+
+        audioTracks.forEach((track, i) => {
+          console.log(`[startStreaming] Adding track ${i}:`, track.label, 'enabled:', track.enabled);
+          pc.addTrack(track, stream);
+        });
+        console.log('[startStreaming] All tracks added to PeerConnection');
+
+        pc.onicecandidate = (e) => {
+          if (e.candidate) {
+            console.log('[broadcaster] Sending ICE candidate');
+            ws.send(JSON.stringify({ type: 'ice', candidate: e.candidate }));
+          }
+        };
+
+        pc.onconnectionstatechange = () => {
+          console.log('[broadcaster] Connection state changed:', pc.connectionState);
+          if (pc.connectionState === 'connected') {
+            status.textContent = '✓ Streaming to phone!';
+            console.log('[broadcaster] ✓✓✓ AUDIO IS NOW STREAMING ✓✓✓');
+          }
+          if (pc.connectionState === 'disconnected') {
+            status.textContent = '⚠ Connection lost. Reconnecting...';
+          }
+          if (pc.connectionState === 'failed') {
+            status.textContent = '✗ Connection failed. Tap to restart.';
+            btn.disabled = false;
+          }
+        };
+        
+        pc.oniceconnectionstatechange = () => {
+          console.log('[broadcaster] ICE connection state:', pc.iceConnectionState);
+        };
+
+        pc.onicegatheringstatechange = () => {
+          console.log('[broadcaster] ICE gathering state:', pc.iceGatheringState);
+        };
+
+        stream.oninactive = () => { status.textContent = 'Sharing stopped.'; };
+
+        console.log('[startStreaming] Creating offer...');
+        const offer = await pc.createOffer();
+        console.log('[startStreaming] Offer created, setting local description...');
+        await pc.setLocalDescription(offer);
+        console.log('[startStreaming] Local description set, sending offer to phone...');
+        ws.send(JSON.stringify({ type: 'offer', sdp: pc.localDescription }));
+        console.log('[startStreaming] Offer sent successfully');
+      } catch (error) {
+        console.error('[startStreaming] ERROR:', error);
+        status.textContent = '✗ Error: ' + error.message;
+      }
+    }
+  </script>
+</body>
+</html>
