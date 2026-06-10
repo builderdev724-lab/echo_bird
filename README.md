@@ -1,10 +1,10 @@
-# 🎵 Echo Bird
+# 🎵 audio-relay
 
 Stream audio from your PC browser to your phone over WiFi in real-time using WebRTC.
 
-## What is Echo Bird?
+## What is audio-relay?
 
-Echo Bird is a lightweight web application that enables **seamless audio streaming** from your PC to your phone over a local WiFi network. Perfect for:
+`audio-relay` is a lightweight web application that enables **seamless audio streaming** from your PC to your phone over a local WiFi network. Perfect for:
 
 - 🎧 Listening to music from your PC on your phone speakers
 - 🎤 Streaming podcast or audio from browser tabs to any device
@@ -44,7 +44,7 @@ npm install
 
 ## Usage
 
-### Step 1: Start the server
+### Start the server locally
 ```bash
 npm start
 ```
@@ -58,6 +58,53 @@ You'll see:
 ```
 
 Note the phone's IP address displayed.
+
+### Install and run as a CLI tool
+If you want to run the server from the command line globally, install the package with npm:
+
+```bash
+npm install -g .
+```
+
+Then start the app with:
+
+```bash
+audio-relay
+```
+
+Or use npx without installing globally:
+
+```bash
+npx .
+```
+
+This makes the project behave like a command-line tool while still serving the same browser-based UI.
+
+## Publish as an npm CLI package
+
+To publish this project as a CLI package:
+
+1. Choose a unique package name in `package.json`.
+2. Log in to npm:
+   ```bash
+   npm login
+   ```
+3. Publish:
+   ```bash
+   npm publish --access public
+   ```
+
+Once published, users can install globally with:
+
+```bash
+npm install -g audio-relay
+```
+
+And run it with:
+
+```bash
+audio-relay
+```
 
 ### Step 2: On your PC (Broadcaster)
 1. Open `http://localhost:3000/broadcast.html` in your browser
